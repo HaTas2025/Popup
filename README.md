@@ -4,6 +4,8 @@ A narrow window list for macOS. It shows the titles of all open windows in a col
 
 The app is in German on German systems and in English everywhere else.
 
+<p align="center"><img src="docs/popup.png" width="270" alt="The Popup window with a system request, two pinned windows and two other windows"></p>
+
 ## Features
 
 - **Click** brings a window to the front, a **second click** puts it back.
