@@ -1,7 +1,11 @@
 import AppKit
 import ApplicationServices
 
-// Popup: Fensterliste mit Anheften und Systemanfragen. Speichert und protokolliert keine Fenstertitel.
+// Popup: window list with pinning and system requests. Never stores or logs window titles.
+
+// German on German systems, English everywhere else.
+let german = Locale.preferredLanguages.first?.hasPrefix("de") ?? false
+func L(_ de: String, _ en: String) -> String { german ? de : en }
 
 @_silgen_name("_AXUIElementGetWindow")
 func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
@@ -48,7 +52,7 @@ func axValue(_ e: AXUIElement, _ attr: String) -> CFTypeRef? {
 
 func axApp(_ pid: pid_t) -> AXUIElement {
     let a = AXUIElementCreateApplication(pid)
-    AXUIElementSetMessagingTimeout(a, 0.25) // hängende Apps blockieren Popup nicht
+    AXUIElementSetMessagingTimeout(a, 0.25) // hung apps must not block Popup
     return a
 }
 
@@ -91,12 +95,12 @@ func systemPrompts() -> [Win] {
         let el = axWindows(c.pid).first { windowID($0) == c.id }
         let text = el.map { dialogText($0).joined(separator: " ") } ?? ""
         return Win(element: el, pid: c.pid, id: c.id, app: c.owner,
-                   title: text.isEmpty ? "Das System fragt etwas – hier klicken" : text,
+                   title: text.isEmpty ? L("Das System fragt etwas – hier klicken", "The system is asking something – click here") : text,
                    icon: NSImage(systemSymbolName: "exclamationmark.shield.fill", accessibilityDescription: nil))
     }
 }
 
-/// Bringt ein Fenster samt App nach vorne.
+/// Brings a window and its app to the front.
 func bringToFront(_ w: Win) {
     if let e = w.element {
         AXUIElementSetAttributeValue(e, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
@@ -115,19 +119,19 @@ func setMinimized(_ w: Win, _ on: Bool) {
     if let e = w.element { AXUIElementSetAttributeValue(e, kAXMinimizedAttribute as CFString, on ? kCFBooleanTrue : kCFBooleanFalse) }
 }
 
-/// Drückt den roten Schließknopf. Die App fragt bei ungesicherten Änderungen selbst nach.
+/// Presses the red close button. The app itself asks about unsaved changes.
 func closeWindow(_ w: Win) {
     if let e = w.element, let b = axValue(e, kAXCloseButtonAttribute) {
         AXUIElementPerformAction(b as! AXUIElement, kAXPressAction as CFString)
     }
 }
 
-/// Normale Fenster von vorne nach hinten, ohne Popup selbst.
+/// Normal windows from front to back, excluding Popup.
 func stacked() -> [CGWin] {
     onScreenWindows().filter { $0.layer == 0 && $0.pid != getpid() && $0.frame.width > 100 && $0.frame.height > 80 }
 }
 
-/// Liegt ein nicht angeheftetes Fenster über einem angehefteten?
+/// Is an unpinned window covering a pinned one?
 func isCovered(_ pinned: [Win]) -> Bool {
     let ids = Set(pinned.map(\.id))
     var above: [CGRect] = []
@@ -197,14 +201,14 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
     var enforceWork: DispatchWorkItem?
     var lastEnforce = Date.distantPast
     var demo = false
-    var aboveBefore: [CGWindowID: [CGWindowID]] = [:] // was vor dem Anheben darüber lag
-    var lowered: Set<CGWindowID> = []                 // angeheftet, aber gerade zurückgelegt
+    var aboveBefore: [CGWindowID: [CGWindowID]] = [:] // what was above it before raising
+    var lowered: Set<CGWindowID> = []                 // pinned, but currently sent back
     var selected: Set<CGWindowID> = []
     var hiddenByUs: [Win] = []
     var onlyButton: NSButton!
     var shown = ""
     var draggedID: CGWindowID?
-    var chosen: CGWindowID? // in Popup gewählt: bleibt vorne, bis man woanders hingeht
+    var chosen: CGWindowID? // chosen in Popup: stays in front until you go elsewhere
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildPanel()
@@ -257,9 +261,9 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
             root.addSubview(b)
             return b
         }
-        pauseButton = button("pause.circle", "Obenhalten pausieren", panelWidth - 58, #selector(togglePause))
-        onlyButton = button("arrow.down.right.and.arrow.up.left", "Nur Angeheftete zeigen", panelWidth - 86, #selector(onlyPinned))
-        _ = button("xmark.circle", "Popup beenden", panelWidth - 30, #selector(quit))
+        pauseButton = button("pause.circle", L("Obenhalten pausieren", "Pause keeping on top"), panelWidth - 58, #selector(togglePause))
+        onlyButton = button("arrow.down.right.and.arrow.up.left", L("Nur Angeheftete zeigen", "Show pinned windows only"), panelWidth - 86, #selector(onlyPinned))
+        _ = button("xmark.circle", L("Popup beenden", "Quit Popup"), panelWidth - 30, #selector(quit))
 
         let col = NSTableColumn(identifier: .init("c"))
         col.width = panelWidth - 4
@@ -290,13 +294,13 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
     @objc func togglePause() {
         paused.toggle()
         pauseButton.image = NSImage(systemSymbolName: paused ? "play.circle.fill" : "pause.circle", accessibilityDescription: nil)
-        pauseButton.toolTip = paused ? "Obenhalten fortsetzen" : "Obenhalten pausieren"
+        pauseButton.toolTip = paused ? L("Obenhalten fortsetzen", "Resume keeping on top") : L("Obenhalten pausieren", "Pause keeping on top")
         if !paused { somethingChanged() }
     }
 
     @objc func onlyPinned() {
         if hiddenByUs.isEmpty {
-            if pinned.isEmpty { NSSound.beep(); return } // sonst verschwände alles
+            if pinned.isEmpty { NSSound.beep(); return } // otherwise everything would disappear
             refresh()
             let ids = Set(pinned.map(\.id))
             hiddenByUs = windows.filter { !ids.contains($0.id) && !isMinimized($0) }
@@ -313,17 +317,17 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
     func updateOnlyButton() {
         let on = !hiddenByUs.isEmpty
         onlyButton.image = NSImage(systemSymbolName: on ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left", accessibilityDescription: nil)
-        onlyButton.toolTip = on ? "Die anderen wieder zeigen" : "Nur Angeheftete zeigen"
+        onlyButton.toolTip = on ? L("Die anderen wieder zeigen", "Show the others again") : L("Nur Angeheftete zeigen", "Show pinned windows only")
     }
 
-    /// Erster Klick holt nach vorne, zweiter legt das Fenster wieder dorthin zurück, wo es war.
+    /// First click raises, second click puts the window back where it was.
     func toggleFront(_ w: Win) {
         lastEnforce = Date()
         let order = stacked()
         if order.first?.id == w.id, !isMinimized(w) {
             if pinned.contains(where: { $0.id == w.id }) { lowered.insert(w.id) }
             var above = (aboveBefore.removeValue(forKey: w.id) ?? []).compactMap { id in windows.first { $0.id == id } }
-            if above.isEmpty { // war schon vorne: das nächste Fenster davorholen
+            if above.isEmpty { // was already in front: raise the next window over it
                 above = order.dropFirst().compactMap { c in windows.first { $0.id == c.id } }.prefix(1).map { $0 }
             }
             chosen = nil
@@ -356,7 +360,7 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.refresh() }
     }
 
-    // MARK: Auf- und Zurollen
+    // MARK: Expand and collapse
 
     func hover(_ inside: Bool) {
         hovering = inside
@@ -387,14 +391,14 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
         scroll.frame = NSRect(x: 0, y: 0, width: panelWidth, height: max(0, height - barHeight))
     }
 
-    // MARK: Daten
+    // MARK: Data
 
     func refresh() {
-        if dragging || NSEvent.pressedMouseButtons != 0 { return } // nicht unter dem Mauszeiger neu aufbauen
+        if dragging || NSEvent.pressedMouseButtons != 0 { return } // do not rebuild under the mouse pointer
         let trusted = AXIsProcessTrusted()
         windows = trusted ? listWindows() : []
-        // Angeheftete Fenster mit frischem Titel übernehmen. Geschlossene fallen weg,
-        // Fenster auf einem anderen Schreibtisch oder einer ausgeblendeten App bleiben.
+        // Refresh titles of pinned windows. Closed ones are dropped,
+        // windows on another Space or of a hidden app are kept.
         pinned = pinned.compactMap { p in
             if let w = windows.first(where: { $0.id == p.id }) { return w }
             guard let e = p.element, axValue(e, kAXRoleAttribute) != nil else { return nil }
@@ -414,17 +418,17 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
     func rebuild(trusted: Bool) {
         var r: [Row] = []
         if !prompts.isEmpty {
-            r.append(.header("Systemanfrage"))
+            r.append(.header(L("Systemanfrage", "System request")))
             r += prompts.map { .system($0) }
         }
         if !selected.isEmpty { r.append(.close(selected.count)) }
         if !trusted {
-            r.append(.hint("Bedienungshilfen für Popup erlauben (hier klicken)"))
+            r.append(.hint(L("Bedienungshilfen für Popup erlauben (hier klicken)", "Allow Accessibility for Popup (click here)")))
         } else {
-            r.append(.header("Oben halten (Rang)"))
-            if pinned.isEmpty { r.append(.hint("Fenster hierher ziehen")) }
+            r.append(.header(L("Oben halten (Rang)", "Keep on top (rank)")))
+            if pinned.isEmpty { r.append(.hint(L("Fenster hierher ziehen", "Drag windows here"))) }
             r += pinned.enumerated().map { .pinned($0.element, $0.offset + 1) }
-            r.append(.header("Fenster"))
+            r.append(.header(L("Fenster", "Windows")))
             let ids = Set(pinned.map(\.id))
             r += windows.filter { !ids.contains($0.id) }.map { .normal($0) }
         }
@@ -439,12 +443,12 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
             }
         }.joined(separator: "\n")
         if state != shown { shown = state; table.reloadData() }
-        label.stringValue = !prompts.isEmpty ? "Popup – Systemanfrage!" : pinned.isEmpty ? "Popup" : "Popup · \(pinned.count) oben"
+        label.stringValue = !prompts.isEmpty ? L("Popup – Systemanfrage!", "Popup – system request!") : pinned.isEmpty ? "Popup" : "Popup · \(pinned.count) \(L("oben", "on top"))"
         label.textColor = prompts.isEmpty ? .labelColor : .systemRed
         if expanded { setExpanded(true) }
     }
 
-    /// Neue Systemanfrage: aufrollen, Dialog neben Popup holen und nach vorne. Geklickt wird nur vom Nutzer.
+    /// New system request: expand, move the dialog next to Popup and raise it. Only the user clicks it.
     func announce(_ p: Win) {
         setExpanded(true)
         panel.orderFrontRegardless()
@@ -453,13 +457,13 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
             let width = onScreenWindows().first { $0.id == p.id }?.frame.width ?? 420
             var x = panel.frame.minX - width - 12
             if x < screen.frame.minX { x = panel.frame.maxX + 12 }
-            var point = CGPoint(x: x, y: top - panel.frame.maxY) // AX zählt von oben
+            var point = CGPoint(x: x, y: top - panel.frame.maxY) // AX counts from the top
             if let v = AXValueCreate(.cgPoint, &point) { AXUIElementSetAttributeValue(e, kAXPositionAttribute as CFString, v) }
         }
         bringToFront(p)
     }
 
-    // MARK: Obenhalten
+    // MARK: Keep on top
 
     @objc func somethingChanged() {
         enforceWork?.cancel()
@@ -472,18 +476,18 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
         let keep = pinned.filter { !lowered.contains($0.id) && !isMinimized($0) }
         guard !paused, !dragging, !keep.isEmpty, prompts.isEmpty, systemPrompts().isEmpty,
               NSEvent.pressedMouseButtons == 0, Date().timeIntervalSince(lastEnforce) > 0.8 else { return }
-        // Wer in einem angehefteten oder gerade gewählten Fenster arbeitet, wird nicht gestört.
+        // Do not disturb someone working in a pinned or just chosen window.
         if let f = focusedWindowID() {
             if f == chosen || pinned.contains(where: { $0.id == f }) { return }
             chosen = nil
         }
         guard isCovered(keep) else { return }
         lastEnforce = Date()
-        // Erst ohne Fokuswechsel versuchen …
+        // Try without moving focus first …
         for w in keep.reversed() { if let e = w.element { AXUIElementPerformAction(e, kAXRaiseAction as CFString) } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             guard let self, isCovered(keep) else { return }
-            // … sonst die Apps nacheinander nach vorne, Rang 1 zuletzt.
+            // … otherwise activate the apps one by one, rank 1 last.
             self.raiseInOrder(Array(keep.reversed()))
             self.lastEnforce = Date()
         }
@@ -495,7 +499,7 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in self?.raiseInOrder(Array(list.dropFirst())) }
     }
 
-    // MARK: Tabelle
+    // MARK: Table
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
@@ -530,11 +534,11 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
             cell.addSubview(v)
         }
         func pinButton(_ on: Bool) {
-            let b = FirstMouseButton(image: NSImage(systemSymbolName: on ? "pin.fill" : "pin", accessibilityDescription: "Anheften")!,
+            let b = FirstMouseButton(image: NSImage(systemSymbolName: on ? "pin.fill" : "pin", accessibilityDescription: L("Anheften", "Pin"))!,
                                      target: self, action: #selector(togglePin(_:)))
             b.isBordered = false
             b.tag = row
-            b.toolTip = on ? "Lösen" : "Oben halten"
+            b.toolTip = on ? L("Lösen", "Unpin") : L("Oben halten", "Keep on top")
             b.frame = NSRect(x: w - 28, y: 1, width: 22, height: h - 2)
             cell.addSubview(b)
         }
@@ -542,7 +546,7 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
             let b = FirstMouseButton(checkboxWithTitle: "", target: self, action: #selector(toggleSelect(_:)))
             b.tag = row
             b.state = selected.contains(win.id) ? .on : .off
-            b.toolTip = "Zum Schließen auswählen"
+            b.toolTip = L("Zum Schließen auswählen", "Select to close")
             b.frame = NSRect(x: 6, y: (h - 18) / 2, width: 18, height: 18)
             cell.addSubview(b)
         }
@@ -568,14 +572,14 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
             cell.toolTip = "\(win.app): \(win.title)"
             pinButton(false)
         case .close(let n):
-            text("✕  \(n) ausgewählte Fenster schließen", 10, w - 20, .boldSystemFont(ofSize: 12), .systemRed)
+            text(L("✕  \(n) ausgewählte Fenster schließen", "✕  Close \(n) selected windows"), 10, w - 20, .boldSystemFont(ofSize: 12), .systemRed)
         }
         return cell
     }
 
     @objc func clicked() {
         let row = table.clickedRow
-        if (NSApp.currentEvent?.clickCount ?? 1) > 1 { return } // Doppelklick legt nicht gleich wieder zurück
+        if (NSApp.currentEvent?.clickCount ?? 1) > 1 { return } // a double click must not send it straight back
         guard rows.indices.contains(row) else { return }
         switch rows[row] {
         case .system(let w):
@@ -604,7 +608,7 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
         somethingChanged()
     }
 
-    // MARK: Ziehen
+    // MARK: Dragging
 
     func tableView(_ t: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
         switch rows[row] {
@@ -625,13 +629,13 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
             default: break
             }
         }
-        // Ausgewählte "springen" nicht zurück: Loslassen außerhalb schließt sie.
+        // Selected rows do not snap back: releasing outside closes them.
         draggingSession.animatesToStartingPositionsOnCancelOrFail = !(draggedID.map(selected.contains) ?? false)
     }
 
     func tableView(_ t: NSTableView, draggingSession: NSDraggingSession, endedAt: NSPoint, operation: NSDragOperation) {
         dragging = false
-        // Aus Popup herausgezogen und losgelassen (nicht mit Esc abgebrochen): Auswahl schließen.
+        // Dragged out of Popup and released (not cancelled with Esc): close the selection.
         if operation == [], let id = draggedID, selected.contains(id), !panel.frame.contains(endedAt),
            !CGEventSource.keyState(.combinedSessionState, key: 53) {
             closeSelected()
@@ -660,7 +664,7 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
             closeSelected()
             return true
         }
-        let fensterHeader = rows.firstIndex { if case .header("Fenster") = $0 { return true }; return false } ?? rows.count
+        let fensterHeader = rows.firstIndex { if case .header(let s) = $0 { return s == L("Fenster", "Windows") }; return false } ?? rows.count
         let before = rows.prefix(row).filter { if case .pinned(let w, _) = $0 { return w.id != id }; return false }.count
         pinned.removeAll { $0.id == id }
         if row <= fensterHeader { pinned.insert(win, at: min(before, pinned.count)) }
@@ -672,7 +676,7 @@ final class Popup: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTab
     }
 }
 
-// MARK: Hilfsmodi für Tests (nur eigene Fenster, keine fremden Titel)
+// MARK: Test modes (own windows only, no foreign titles)
 
 func runTestWindow(_ x: CGFloat) -> Never {
     let app = NSApplication.shared
@@ -731,7 +735,7 @@ func runSelfTest(_ path: String) -> Never {
     exit(0)
 }
 
-/// Zeichnet die Oberfläche mit erfundenen Fenstern in eine PNG-Datei.
+/// Renders the UI with made-up windows into a PNG file.
 func runRender(_ path: String) -> Never {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -741,9 +745,9 @@ func runRender(_ path: String) -> Never {
     func w(_ id: CGWindowID, _ name: String, _ title: String) -> Win {
         Win(element: nil, pid: 0, id: id, app: name, title: title, icon: NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil))
     }
-    p.pinned = [w(1, "Finder", "Downloads"), w(2, "Pages", "Einladung Sommerfest")]
-    p.windows = p.pinned + [w(3, "Mail", "Posteingang"), w(4, "Safari", "Ein sehr langer Fenstertitel, der abgeschnitten werden muss")]
-    p.prompts = [w(9, "UserNotificationCenter", "„Beispiel-App“ möchte auf Dateien im Ordner „Schreibtisch“ zugreifen.")]
+    p.pinned = [w(1, "Finder", "Downloads"), w(2, "Pages", L("Einladung Sommerfest", "Summer party invitation"))]
+    p.windows = p.pinned + [w(3, "Mail", L("Posteingang", "Inbox")), w(4, "Safari", L("Ein sehr langer Fenstertitel, der abgeschnitten werden muss", "A very long window title that has to be truncated"))]
+    p.prompts = [w(9, "UserNotificationCenter", L("„Beispiel-App“ möchte auf Dateien im Ordner „Schreibtisch“ zugreifen.", "“Sample App” would like to access files in your Desktop folder."))]
     p.rebuild(trusted: true)
     p.setExpanded(true)
     RunLoop.current.run(until: Date().addingTimeInterval(0.5))

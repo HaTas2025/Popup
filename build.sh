@@ -1,9 +1,9 @@
 #!/bin/sh
-# Baut Popup.app. Aufruf: sh build.sh <Zielordner>
-# Ohne Zertifikat (Ad-hoc-Signatur) muss "Bedienungshilfen" nach jedem Neubau neu erlaubt werden.
+# Builds Popup.app. Usage: sh build.sh <target folder>
+# Without a certificate (ad-hoc signature) Accessibility must be granted again after every rebuild.
 set -e
 SRC="$(cd "$(dirname "$0")" && pwd)"
-APP="${1:?Zielordner fehlt}/Popup.app"
+APP="${1:?target folder missing}/Popup.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -swift-version 5 "$SRC/main.swift" -o "$APP/Contents/MacOS/Popup"
 [ "$SRC" = "$(cd "$APP/Contents/Resources" && pwd)" ] || cp "$SRC/main.swift" "$SRC/build.sh" "$APP/Contents/Resources/"
@@ -20,7 +20,10 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>LSUIElement</key><true/>
 </dict></plist>
 EOF
-# Mit dem Zertifikat "Popup Signatur" bleibt die Erlaubnis bei Neubauten erhalten (macOS fragt beim Signieren).
-if security find-certificate -c "Popup Signatur" >/dev/null 2>&1; then ID="Popup Signatur"; else ID="-"; fi
+# With a certificate named "Popup Signing" the permission survives rebuilds (macOS asks when signing).
+ID="-"
+for name in "Popup Signing" "Popup Signatur"; do
+  if security find-certificate -c "$name" >/dev/null 2>&1; then ID="$name"; break; fi
+done
 codesign --force --sign "$ID" "$APP"
 echo "$APP"
