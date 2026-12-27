@@ -742,17 +742,37 @@ func runRender(_ path: String) -> Never {
     let p = Popup()
     p.demo = true
     p.buildPanel()
-    func w(_ id: CGWindowID, _ name: String, _ title: String) -> Win {
-        Win(element: nil, pid: 0, id: id, app: name, title: title, icon: NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil))
+    func tile(_ symbol: String, _ color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 16, height: 16), flipped: false) { r in
+            color.setFill()
+            NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
+            let config = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold).applying(.init(paletteColors: [.white]))
+            if let s = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+                s.draw(in: NSRect(x: (16 - s.size.width) / 2, y: (16 - s.size.height) / 2, width: s.size.width, height: s.size.height))
+            }
+            return true
+        }
     }
-    p.pinned = [w(1, "Finder", "Downloads"), w(2, "Pages", L("Einladung Sommerfest", "Summer party invitation"))]
-    p.windows = p.pinned + [w(3, "Mail", L("Posteingang", "Inbox")), w(4, "Safari", L("Ein sehr langer Fenstertitel, der abgeschnitten werden muss", "A very long window title that has to be truncated"))]
-    p.prompts = [w(9, "UserNotificationCenter", L("„Beispiel-App“ möchte auf Dateien im Ordner „Schreibtisch“ zugreifen.", "“Sample App” would like to access files in your Desktop folder."))]
+    func w(_ id: CGWindowID, _ symbol: String, _ color: NSColor, _ title: String) -> Win {
+        Win(element: nil, pid: 0, id: id, app: "Demo", title: title, icon: tile(symbol, color))
+    }
+    p.pinned = [w(1, "folder.fill", .systemBlue, "Downloads"),
+                w(2, "doc.text.fill", .systemOrange, L("Einladung Sommerfest", "Summer party invitation"))]
+    p.windows = p.pinned + [
+        w(3, "envelope.fill", .systemTeal, L("Posteingang", "Inbox")),
+        w(4, "globe", .systemIndigo, L("Wetter am Wochenende", "Weekend weather")),
+        w(5, "calendar", .systemPurple, L("Kalender – Januar", "Calendar – January")),
+        w(6, "photo.fill", .systemGreen, L("Urlaubsfotos", "Holiday photos")),
+        w(7, "music.note", .systemPink, L("Meine Musik", "My music")),
+    ]
     p.rebuild(trusted: true)
     p.setExpanded(true)
     RunLoop.current.run(until: Date().addingTimeInterval(0.5))
     let v = p.panel.contentView!
-    let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width) * 2, pixelsHigh: Int(v.bounds.height) * 2,
+                               bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    rep.size = v.bounds.size
     v.cacheDisplay(in: v.bounds, to: rep)
     try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
     exit(0)
